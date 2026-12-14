@@ -14,7 +14,7 @@
   },
   "type": "module",
   "bin": {
-    "usagecard": "./src/cli.js"
+    "usagecard": "src/cli.js"
   },
   "files": [
     "src",
