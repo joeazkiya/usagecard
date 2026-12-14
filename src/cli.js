@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { runCcusage, readReport, normalize, computeStats, localToday } from './data.js';
-import { TEMPLATES, WRAPPED } from './templates.js';
+import { TEMPLATES, WRAPPED, withCodeUsage } from './templates.js';
 import { topTopics, personality, busiestWeekday } from './wrapped.js';
 import { loadExport, summarizeExport, findExportZip, openUrl, EXPORT_GUIDE, PRIVACY_URL } from './export.js';
 import { THEMES, STRINGS } from './ui.js';
@@ -29,7 +29,9 @@ Options
       --source <name>     claude | codex | all             (default: claude)
       --offline           Use cached model prices, no network at all
       --input <file>      Read a saved \`ccusage daily --json\` report instead
+                          (export mode: the Claude Code usage to add)
       --export <path>     Read a claude.ai export (.zip, folder or conversations.json)
+      --chat-only         Export mode: skip local Claude Code usage (cost, tokens)
   -o, --out <dir>         Output folder                     (default: current folder)
       --scale <n>         Pixel scale, 1 = Instagram size   (default: 1)
   -h, --help              Show this help
@@ -50,6 +52,7 @@ async function main() {
       offline: { type: 'boolean', default: false },
       input: { type: 'string' },
       export: { type: 'string' },
+      'chat-only': { type: 'boolean', default: false },
       out: { type: 'string', short: 'o', default: '.' },
       scale: { type: 'string', default: '1' },
       help: { type: 'boolean', short: 'h', default: false },
@@ -101,6 +104,17 @@ async function main() {
     const summary = summarizeExport(await loadExport(path));
     days = summary.days;
     extra = { mode: 'chat', summary };
+    // Cost and tokens aren't in the export; add them from local Claude Code logs when there are any.
+    if (!o['chat-only']) {
+      try {
+        process.stderr.write(o.input ? `Reading ${o.input}…\n` : 'Adding Claude Code usage from local logs…\n');
+        const report = o.input ? await readReport(o.input) : await runCcusage({ source: 'claude', since: o.since, offline: o.offline });
+        const code = computeStats(normalize(report), today);
+        if (code.totals.tokens > 0) extra.codeTotals = code.totals;
+      } catch {
+        process.stderr.write('No Claude Code usage found, making chat-only cards.\n');
+      }
+    }
   } else {
     process.stderr.write(o.input ? `Reading ${o.input}…\n` : 'Reading local usage logs with ccusage…\n');
     const report = o.input ? await readReport(o.input) : await runCcusage({ source: o.source, since: o.since, offline: o.offline });
@@ -118,7 +132,7 @@ async function main() {
     );
   }
 
-  const ctx = { stats, name: o.name || userInfo().username, theme: THEMES[o.theme], lang: o.lang, year, today, mode: extra.mode };
+  let ctx = { stats, name: o.name || userInfo().username, theme: THEMES[o.theme], lang: o.lang, year, today, mode: extra.mode };
   if (extra.summary) {
     const x = extra.summary;
     Object.assign(ctx, {
@@ -128,6 +142,7 @@ async function main() {
       persona: personality({ stats, hours: x.hours, weekdays: x.weekdays, messagesPerConversation: x.messagesPerConversation }, o.lang),
       busiestWeekday: busiestWeekday(x.weekdays, o.lang),
     });
+    if (extra.codeTotals) ctx = withCodeUsage(ctx, extra.codeTotals);
   }
   const outDir = resolve(o.out);
   await mkdir(outDir, { recursive: true });

@@ -1,6 +1,6 @@
 {
   "name": "usagecard",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Turn your Claude usage into shareable PNG cards, plus a Wrapped-style year in review from your claude.ai export. Runs on your machine.",
   "author": "Jauharul Azkiya",
   "license": "MIT",

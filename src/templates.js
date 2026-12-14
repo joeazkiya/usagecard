@@ -40,8 +40,41 @@ function statValues(ctx) {
     longest: { value: S.days(s.longestStreak), label: S.longest },
     current: { value: S.days(s.currentStreak), label: S.current },
     active: chat ? { value: count(ctx.conversations, lang), label: S.conversations } : { value: String(s.activeDays), label: S.activeDays },
+    ...ctx.extraStats, // extra { key: { value, label } } a caller can slot in
   };
 }
+
+// Which stat goes where. A caller can override any of these via ctx.slots.
+const DEFAULT_SLOTS = { grid: ['cost', 'output', 'peak', 'longest', 'current', 'active'], tiles: ['output', 'peak', 'longest', 'current'], inline: ['cost', 'longest', 'active'] };
+const slotsOf = (ctx) => ({ ...DEFAULT_SLOTS, ...ctx.slots });
+
+const subtitleKey = (ctx) => (!isChat(ctx) ? 'subtitle' : ctx.withCode ? 'subtitleChatCode' : 'subtitleChat');
+
+/**
+ * Export mode + local Claude Code usage: swap busiest day, current streak and
+ * conversations for API cost, lifetime tokens and tokens written in Code.
+ */
+export function withCodeUsage(ctx, codeTotals) {
+  const S = STRINGS[ctx.lang];
+  return {
+    ...ctx,
+    withCode: true,
+    extraStats: {
+      apiCost: { value: money(codeTotals.cost), label: S.cost },
+      lifetimeTokens: { value: compact(codeTotals.tokens), label: S.lifetimeTokens },
+      writtenTokens: { value: compact(codeTotals.output), label: S.writtenCode },
+      ...ctx.extraStats,
+    },
+    slots: {
+      grid: ['cost', 'output', 'apiCost', 'longest', 'lifetimeTokens', 'writtenTokens'],
+      tiles: ['output', 'longest', 'apiCost', 'lifetimeTokens', 'writtenTokens'],
+      inline: ['cost', 'longest', 'apiCost'],
+      ...ctx.slots,
+    },
+  };
+}
+
+const pairs = (keys) => keys.reduce((out, k, i) => (i % 2 ? out[out.length - 1].push(k) : out.push([k]), out), []);
 
 function header({ ctx, avatarSize, nameSize, subSize }) {
   const { stats, name, theme, lang } = ctx;
@@ -50,7 +83,7 @@ function header({ ctx, avatarSize, nameSize, subSize }) {
     { display: 'flex', flexDirection: 'column', alignItems: 'center' },
     avatar({ name, theme, size: avatarSize }),
     h('div', { fontSize: nameSize, fontWeight: 600, color: theme.t1, marginTop: avatarSize * 0.18, letterSpacing: -0.5 }, name),
-    h('div', { fontSize: subSize, color: theme.t2, marginTop: subSize * 0.35 }, STRINGS[lang][isChat(ctx) ? 'subtitleChat' : 'subtitle'](prettyDateYear(stats.firstDate, lang))),
+    h('div', { fontSize: subSize, color: theme.t2, marginTop: subSize * 0.35 }, STRINGS[lang][subtitleKey(ctx)](prettyDateYear(stats.firstDate, lang))),
   );
 }
 
@@ -81,9 +114,9 @@ export function post(ctx) {
       h(
         'div',
         { display: 'flex', flexDirection: 'column', gap: 34, marginTop: 60, padding: '40px 0', border: `1.5px solid ${theme.line}`, borderRadius: 24, backgroundColor: theme.panel },
-        row(['cost', 'output', 'peak']),
+        row(slotsOf(ctx).grid.slice(0, 3)),
         h('div', { height: 1, backgroundColor: theme.line, margin: '0 32px' }),
-        row(['longest', 'current', 'active']),
+        row(slotsOf(ctx).grid.slice(3, 6)),
       ),
       h('div', { display: 'flex', flexDirection: 'column', marginTop: 76 }, heatmap({ year, byDate: stats.byDate, today, theme, lang, cell: 13.2, gap: 3.25, labelSize: 16, levels: levelsOf(ctx) })),
       h('div', { display: 'flex', justifyContent: 'flex-end', marginTop: 14 }, legend({ theme, lang, size: 15 })),
@@ -98,6 +131,7 @@ export function post(ctx) {
 export function story(ctx) {
   const { stats, theme, lang, year, today } = ctx;
   const v = statValues(ctx);
+  const tight = slotsOf(ctx).tiles.length > 4; // a third row of tiles needs the space
   const tile = (k) =>
     h(
       'div',
@@ -113,19 +147,18 @@ export function story(ctx) {
       header({ ctx, avatarSize: 132, nameSize: 52, subSize: 24 }),
       h(
         'div',
-        { display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: 64 },
+        { display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: tight ? 40 : 64 },
         h('div', { fontSize: 132, fontWeight: 600, color: theme.t1, letterSpacing: -4 }, headline(ctx).value),
         h('div', { fontSize: 24, color: theme.t2, marginTop: 4 }, headline(ctx).label),
       ),
       h(
         'div',
-        { display: 'flex', flexDirection: 'column', gap: 18, marginTop: 56 },
-        h('div', { display: 'flex', gap: 18 }, tile('output'), tile('peak')),
-        h('div', { display: 'flex', gap: 18 }, tile('longest'), tile('current')),
+        { display: 'flex', flexDirection: 'column', gap: 18, marginTop: tight ? 40 : 56 },
+        ...pairs(slotsOf(ctx).tiles).map((p) => h('div', { display: 'flex', gap: 18 }, ...p.map(tile))),
       ),
-      h('div', { display: 'flex', flexDirection: 'column', marginTop: 60 }, heatmap({ year, byDate: stats.byDate, today, theme, lang, cell: 13.5, gap: 3.25, labelSize: 16, levels: levelsOf(ctx) })),
+      h('div', { display: 'flex', flexDirection: 'column', marginTop: tight ? 44 : 60 }, heatmap({ year, byDate: stats.byDate, today, theme, lang, cell: 13.5, gap: 3.25, labelSize: 16, levels: levelsOf(ctx) })),
       h('div', { display: 'flex', justifyContent: 'flex-end', marginTop: 14 }, legend({ theme, lang, size: 15 })),
-      h('div', { display: 'flex', flexDirection: 'column', marginTop: 64 }, bottomChart(ctx, 18, 17)),
+      h('div', { display: 'flex', flexDirection: 'column', marginTop: tight ? 44 : 64 }, bottomChart(ctx, tight ? 15 : 18, 17)),
       h('div', { flexGrow: 1 }),
       h('div', { display: 'flex', justifyContent: 'center' }, footer({ ctx, size: 18 })),
     ),
@@ -152,9 +185,9 @@ export function wide(ctx) {
           'div',
           { display: 'flex', flexDirection: 'column' },
           h('div', { fontSize: 36, fontWeight: 600, color: theme.t1, letterSpacing: -0.5 }, `${name} · ${S.year(year)}`),
-          h('div', { fontSize: 19, color: theme.t2, marginTop: 6 }, S[isChat(ctx) ? 'subtitleChat' : 'subtitle'](prettyDateYear(stats.firstDate, lang))),
+          h('div', { fontSize: 19, color: theme.t2, marginTop: 6 }, S[subtitleKey(ctx)](prettyDateYear(stats.firstDate, lang))),
         ),
-        h('div', { display: 'flex', gap: 40 }, inline('cost'), inline('longest'), inline('active')),
+        h('div', { display: 'flex', gap: 40 }, ...slotsOf(ctx).inline.map(inline)),
       ),
       h('div', { display: 'flex', marginTop: 44 }, heatmap({ year, byDate: stats.byDate, today, theme, lang, cell: 22, gap: 4, labelSize: 18, levels: levelsOf(ctx) })),
       h('div', { flexGrow: 1 }),

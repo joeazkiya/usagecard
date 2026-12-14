@@ -122,3 +122,16 @@ test('personality: long streaks win, then time-of-day and weekday rhythm', () =>
   assert.equal(personality({ stats: base, hours: night, weekdays: week, messagesPerConversation: 3 }, 'en').name, 'The Night Owl');
   assert.equal(personality({ stats: base, hours: flat, weekdays: [1, 1, 1, 1, 0, 9, 1], messagesPerConversation: 3 }, 'en').name, 'The Friday Sprinter');
 });
+
+// --- export + Claude Code usage ---------------------------------------------
+import { withCodeUsage } from '../src/templates.js';
+
+test('export + Claude Code: cost and token stats replace busiest day, current streak and conversations', async () => {
+  const { days, conversations, hours } = summarizeExport(fakeExport);
+  const base = { stats: computeStats(days, '2026-03-05'), name: 'Test', theme: THEMES.ocean, lang: 'en', year: 2026, today: '2026-03-05', mode: 'chat', conversations, hours, topics: { list: [] }, persona: { name: 'X', line: 'y' }, busiestWeekday: 'Mondays' };
+  const ctx = withCodeUsage(base, { cost: 1234, tokens: 5e9, output: 2e7 });
+  assert.deepEqual(ctx.slots.grid, ['cost', 'output', 'apiCost', 'longest', 'lifetimeTokens', 'writtenTokens']);
+  assert.equal(ctx.extraStats.apiCost.value, '$1,234');
+  assert.equal(ctx.extraStats.lifetimeTokens.value, '5B');
+  for (const t of Object.values(TEMPLATES)) assert.equal((await toPng(t(ctx), 0.25)).subarray(1, 4).toString(), 'PNG');
+});

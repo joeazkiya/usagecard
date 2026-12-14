@@ -48,7 +48,7 @@ What you get, on top of the post, story and wide cards:
 |---|---|
 | `persona` | Your Claude personality, picked from your real rhythm: The Unstoppable, The Night Owl, The Early Riser, The Friday Sprinter, The Weekend Builder, The Deep Diver, The Daily Regular or The Steady Builder. Backed by your longest streak, busiest weekday, peak hour and top topic. |
 | `topics` | Your top 5 topics in plain, universal categories (Coding & debugging, Marketing & ads, Writing & editing…), ranked by how many messages you sent. No project or people names, so it's safe to post. |
-| `story` / `post` / `wide` | Days you showed up, messages, conversations, streaks, a daily heatmap and the hours you chat most. |
+| `story` / `post` / `wide` | Days you showed up, messages, longest streak, a daily heatmap and the hours you chat most. If you also use Claude Code on this machine, they add your API-equivalent cost, lifetime tokens and tokens written in Claude Code (read from your local logs, since the export has no token data). Pass `--chat-only` to leave Code out. |
 
 Only timestamps, conversation titles and the first lines of each conversation are read, to count activity and pick a topic. That all happens on your machine; nothing is uploaded.
 
@@ -81,6 +81,7 @@ npx usagecard export [path]       Cards from your claude.ai data export
     --offline           Use cached model prices, no network at all
     --input <file>      Read a saved `ccusage daily --json` report instead
     --export <path>     Same as `export <path>`
+    --chat-only         Export mode: leave out Claude Code cost and tokens
 -o, --out <dir>         Output folder                     (default: current folder)
     --scale <n>         Pixel scale, 1 = Instagram size   (default: 1)
 ```
@@ -96,7 +97,7 @@ npx ccusage claude daily --json > usage.json && npx usagecard --input usage.json
 
 ## Privacy
 
-Everything runs on your machine. In export mode usagecard makes no network requests at all. In usage mode it reads your local logs through [ccusage](https://github.com/ccusage/ccusage) with its telemetry switched off (`CCUSAGE_TELEMETRY_DISABLED=1`, `DO_NOT_TRACK=1`). The only network request is ccusage fetching current model prices; pass `--offline` to skip it. No logs, names or numbers leave your computer until you share the image yourself.
+Everything runs on your machine. With `--chat-only`, export mode makes no network requests at all. Otherwise it reads your local logs through [ccusage](https://github.com/ccusage/ccusage) with its telemetry switched off (`CCUSAGE_TELEMETRY_DISABLED=1`, `DO_NOT_TRACK=1`). The only network request is ccusage fetching current model prices; pass `--offline` to skip it. No logs, names or numbers leave your computer until you share the image yourself.
 
 ## Missing history?
 
@@ -122,7 +123,7 @@ npm install
 npm test
 node src/cli.js --name "Test" -o ./out
 node docs/demo-data.mjs && node src/cli.js --input docs/demo.json -n "Alex Rivera"   # sample usage data
-node docs/demo-export.mjs ./demo-export && node src/cli.js export ./demo-export        # sample export
+node docs/demo-export.mjs ./demo-export && node src/cli.js export ./demo-export --input docs/demo.json   # sample export + sample Code usage
 ```
 
 Not affiliated with or endorsed by Anthropic or any AI provider. MIT licensed.
