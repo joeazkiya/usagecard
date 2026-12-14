@@ -1,4 +1,22 @@
-import { STRINGS, h, compact, money, prettyDate, prettyDateYear, heatmap, legend, composition, avatar } from './ui.js';
+import { STRINGS, LEVELS, CHAT_LEVELS, h, compact, money, prettyDate, prettyDateYear, heatmap, legend, composition, hoursChart, avatar } from './ui.js';
+
+// ctx.mode is 'cost' (local ccusage logs) or 'chat' (claude.ai data export).
+const isChat = (ctx) => ctx.mode === 'chat';
+const count = (n, lang) => Math.round(n).toLocaleString(lang === 'id' ? 'id-ID' : 'en-US');
+const levelsOf = (ctx) => (isChat(ctx) ? CHAT_LEVELS : LEVELS);
+
+/** The big number: money in cost mode, messages sent in chat mode. */
+function headline(ctx) {
+  const S = STRINGS[ctx.lang];
+  return isChat(ctx) ? { value: count(ctx.stats.activeDays, ctx.lang), label: S.showedUp } : { value: money(ctx.stats.totals.cost), label: S.cost };
+}
+
+/** Token breakdown in cost mode, hour-of-day chart in chat mode. */
+function bottomChart(ctx, height, fontSize) {
+  return isChat(ctx)
+    ? hoursChart({ hours: ctx.hours, theme: ctx.theme, lang: ctx.lang, height: height * 6, fontSize })
+    : composition({ totals: ctx.stats.totals, theme: ctx.theme, lang: ctx.lang, height, fontSize });
+}
 
 function stat({ value, label, theme, valueSize, labelSize, align = 'center' }) {
   return h(
@@ -9,15 +27,19 @@ function stat({ value, label, theme, valueSize, labelSize, align = 'center' }) {
   );
 }
 
-function statValues(s, lang) {
+function statValues(ctx) {
+  const { stats: s, lang } = ctx;
   const S = STRINGS[lang];
+  const chat = isChat(ctx);
   return {
-    cost: { value: money(s.totals.cost), label: S.cost },
-    output: { value: compact(s.totals.output), label: S.output },
-    peak: { value: s.peak ? money(s.peak.cost) : '—', label: S.peak(prettyDate(s.peak?.date, lang)) },
+    cost: headline(ctx),
+    output: chat ? { value: count(s.totals.cost, lang), label: S.messages } : { value: compact(s.totals.output), label: S.output },
+    peak: chat
+      ? { value: s.peak ? count(s.peak.cost, lang) : '—', label: S.busiest(prettyDate(s.peak?.date, lang)) }
+      : { value: s.peak ? money(s.peak.cost) : '—', label: S.peak(prettyDate(s.peak?.date, lang)) },
     longest: { value: S.days(s.longestStreak), label: S.longest },
     current: { value: S.days(s.currentStreak), label: S.current },
-    active: { value: String(s.activeDays), label: S.activeDays },
+    active: chat ? { value: count(ctx.conversations, lang), label: S.conversations } : { value: String(s.activeDays), label: S.activeDays },
   };
 }
 
@@ -28,7 +50,7 @@ function header({ ctx, avatarSize, nameSize, subSize }) {
     { display: 'flex', flexDirection: 'column', alignItems: 'center' },
     avatar({ name, theme, size: avatarSize }),
     h('div', { fontSize: nameSize, fontWeight: 600, color: theme.t1, marginTop: avatarSize * 0.18, letterSpacing: -0.5 }, name),
-    h('div', { fontSize: subSize, color: theme.t2, marginTop: subSize * 0.35 }, STRINGS[lang].subtitle(prettyDateYear(stats.firstDate, lang))),
+    h('div', { fontSize: subSize, color: theme.t2, marginTop: subSize * 0.35 }, STRINGS[lang][isChat(ctx) ? 'subtitleChat' : 'subtitle'](prettyDateYear(stats.firstDate, lang))),
   );
 }
 
@@ -39,7 +61,7 @@ function footer({ ctx, size }) {
 /** Instagram post, 4:5. */
 export function post(ctx) {
   const { stats, theme, lang, year, today } = ctx;
-  const v = statValues(stats, lang);
+  const v = statValues(ctx);
   const row = (keys) =>
     h(
       'div',
@@ -63,9 +85,9 @@ export function post(ctx) {
         h('div', { height: 1, backgroundColor: theme.line, margin: '0 32px' }),
         row(['longest', 'current', 'active']),
       ),
-      h('div', { display: 'flex', flexDirection: 'column', marginTop: 76 }, heatmap({ year, byDate: stats.byDate, today, theme, lang, cell: 13.2, gap: 3.25, labelSize: 16 })),
+      h('div', { display: 'flex', flexDirection: 'column', marginTop: 76 }, heatmap({ year, byDate: stats.byDate, today, theme, lang, cell: 13.2, gap: 3.25, labelSize: 16, levels: levelsOf(ctx) })),
       h('div', { display: 'flex', justifyContent: 'flex-end', marginTop: 14 }, legend({ theme, lang, size: 15 })),
-      h('div', { display: 'flex', flexDirection: 'column', marginTop: 68 }, composition({ totals: stats.totals, theme, lang, height: 16, fontSize: 17 })),
+      h('div', { display: 'flex', flexDirection: 'column', marginTop: 68 }, bottomChart(ctx, 16, 17)),
       h('div', { flexGrow: 1 }),
       footer({ ctx, size: 16 }),
     ),
@@ -75,7 +97,7 @@ export function post(ctx) {
 /** Instagram story, 9:16. Keeps the top and bottom ~200px clear for Instagram's own UI. */
 export function story(ctx) {
   const { stats, theme, lang, year, today } = ctx;
-  const v = statValues(stats, lang);
+  const v = statValues(ctx);
   const tile = (k) =>
     h(
       'div',
@@ -92,8 +114,8 @@ export function story(ctx) {
       h(
         'div',
         { display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: 64 },
-        h('div', { fontSize: 132, fontWeight: 600, color: theme.t1, letterSpacing: -4 }, money(stats.totals.cost)),
-        h('div', { fontSize: 24, color: theme.t2, marginTop: 4 }, STRINGS[lang].cost),
+        h('div', { fontSize: 132, fontWeight: 600, color: theme.t1, letterSpacing: -4 }, headline(ctx).value),
+        h('div', { fontSize: 24, color: theme.t2, marginTop: 4 }, headline(ctx).label),
       ),
       h(
         'div',
@@ -101,9 +123,9 @@ export function story(ctx) {
         h('div', { display: 'flex', gap: 18 }, tile('output'), tile('peak')),
         h('div', { display: 'flex', gap: 18 }, tile('longest'), tile('current')),
       ),
-      h('div', { display: 'flex', flexDirection: 'column', marginTop: 60 }, heatmap({ year, byDate: stats.byDate, today, theme, lang, cell: 13.5, gap: 3.25, labelSize: 16 })),
+      h('div', { display: 'flex', flexDirection: 'column', marginTop: 60 }, heatmap({ year, byDate: stats.byDate, today, theme, lang, cell: 13.5, gap: 3.25, labelSize: 16, levels: levelsOf(ctx) })),
       h('div', { display: 'flex', justifyContent: 'flex-end', marginTop: 14 }, legend({ theme, lang, size: 15 })),
-      h('div', { display: 'flex', flexDirection: 'column', marginTop: 64 }, composition({ totals: stats.totals, theme, lang, height: 18, fontSize: 17 })),
+      h('div', { display: 'flex', flexDirection: 'column', marginTop: 64 }, bottomChart(ctx, 18, 17)),
       h('div', { flexGrow: 1 }),
       h('div', { display: 'flex', justifyContent: 'center' }, footer({ ctx, size: 18 })),
     ),
@@ -114,7 +136,7 @@ export function story(ctx) {
 export function wide(ctx) {
   const { stats, theme, lang, year, today, name } = ctx;
   const S = STRINGS[lang];
-  const v = statValues(stats, lang);
+  const v = statValues(ctx);
   const inline = (k) =>
     h('div', { display: 'flex', alignItems: 'baseline', gap: 10 }, h('div', { fontSize: 30, fontWeight: 600, color: theme.t1 }, v[k].value), h('div', { fontSize: 18, color: theme.t2 }, v[k].label));
   return {
@@ -130,15 +152,97 @@ export function wide(ctx) {
           'div',
           { display: 'flex', flexDirection: 'column' },
           h('div', { fontSize: 36, fontWeight: 600, color: theme.t1, letterSpacing: -0.5 }, `${name} · ${S.year(year)}`),
-          h('div', { fontSize: 19, color: theme.t2, marginTop: 6 }, S.subtitle(prettyDateYear(stats.firstDate, lang))),
+          h('div', { fontSize: 19, color: theme.t2, marginTop: 6 }, S[isChat(ctx) ? 'subtitleChat' : 'subtitle'](prettyDateYear(stats.firstDate, lang))),
         ),
         h('div', { display: 'flex', gap: 40 }, inline('cost'), inline('longest'), inline('active')),
       ),
-      h('div', { display: 'flex', marginTop: 44 }, heatmap({ year, byDate: stats.byDate, today, theme, lang, cell: 22, gap: 4, labelSize: 18 })),
+      h('div', { display: 'flex', marginTop: 44 }, heatmap({ year, byDate: stats.byDate, today, theme, lang, cell: 22, gap: 4, labelSize: 18, levels: levelsOf(ctx) })),
       h('div', { flexGrow: 1 }),
       h('div', { display: 'flex', justifyContent: 'space-between', alignItems: 'center' }, footer({ ctx, size: 16 }), legend({ theme, lang, size: 16 })),
     ),
   };
 }
 
+const STORY = { width: 1080, height: 1920 };
+const storyRoot = (theme, ...kids) =>
+  h('div', { ...STORY, backgroundColor: theme.bg, display: 'flex', flexDirection: 'column', boxSizing: 'border-box', padding: '220px 80px 200px', fontFamily: 'Inter' }, ...kids);
+
+function miniHeader(ctx) {
+  const { name, theme } = ctx;
+  return h(
+    'div',
+    { display: 'flex', alignItems: 'center', gap: 22 },
+    avatar({ name, theme, size: 72 }),
+    h('div', { fontSize: 30, fontWeight: 600, color: theme.t1 }, name),
+  );
+}
+
+/** Wrapped story: top topics, ranked. Export mode only. */
+export function topics(ctx) {
+  const { theme, lang, year } = ctx;
+  const S = STRINGS[lang];
+  const list = ctx.topics.list;
+  const max = Math.max(1, ...list.map((t) => t.messages));
+  const row = (t, i) =>
+    h(
+      'div',
+      { display: 'flex', alignItems: 'center', gap: 32 },
+      h('div', { width: 70, fontSize: 64, fontWeight: 600, color: i === 0 ? theme.ramp[4] : theme.t3, letterSpacing: -2 }, String(i + 1)),
+      h(
+        'div',
+        { display: 'flex', flexDirection: 'column', flex: 1 },
+        h('div', { fontSize: 42, fontWeight: 600, color: theme.t1, letterSpacing: -0.5 }, t.name),
+        h('div', { fontSize: 24, color: theme.t2, marginTop: 6 }, `${S.msgs(count(t.messages, lang))} · ${Math.round(t.share * 100)}%`),
+        h('div', { display: 'flex', height: 12, borderRadius: 6, backgroundColor: theme.empty, marginTop: 16 }, h('div', { width: `${(t.messages / max) * 100}%`, height: 12, borderRadius: 6, backgroundColor: i === 0 ? theme.ramp[4] : theme.ramp[2] })),
+      ),
+    );
+  return {
+    ...STORY,
+    node: storyRoot(
+      theme,
+      miniHeader(ctx),
+      h('div', { fontSize: 92, fontWeight: 600, color: theme.t1, letterSpacing: -3, marginTop: 72, lineHeight: 1.05 }, S.topicsTitle),
+      h('div', { fontSize: 30, color: theme.t2, marginTop: 18 }, S.topicsSub(year)),
+      h('div', { display: 'flex', flexDirection: 'column', gap: 52, marginTop: 80 }, ...list.map(row)),
+      h('div', { flexGrow: 1 }),
+      h('div', { display: 'flex', justifyContent: 'space-between', fontSize: 18, color: theme.t3 }, h('div', {}, S.topicsNote), h('div', {}, 'usagecard')),
+    ),
+  };
+}
+
+/** Wrapped story: one personality, backed by the user's own numbers. Export mode only. */
+export function persona(ctx) {
+  const { theme, lang, year, stats } = ctx;
+  const S = STRINGS[lang];
+  const trait = (value, label) =>
+    h(
+      'div',
+      { display: 'flex', flexDirection: 'column', padding: '30px 34px', backgroundColor: theme.panel, border: `1.5px solid ${theme.line}`, borderRadius: 24 },
+      h('div', { fontSize: 44, fontWeight: 600, color: theme.t1, letterSpacing: -0.5 }, value),
+      h('div', { fontSize: 22, color: theme.t2, marginTop: 6 }, label),
+    );
+  const peak = ctx.hours.indexOf(Math.max(...ctx.hours));
+  const traits = [
+    trait(S.days(stats.longestStreak), S.longest),
+    trait(ctx.busiestWeekday, S.busiestWeekday),
+    trait(`${String(peak).padStart(2, '0')}:00`, S.peakHour),
+    ctx.topics.list[0] ? trait(ctx.topics.list[0].name, S.topTopic) : null,
+  ].filter(Boolean);
+  return {
+    ...STORY,
+    node: storyRoot(
+      theme,
+      miniHeader(ctx),
+      h('div', { fontSize: 30, color: theme.ramp[4], marginTop: 96 }, S.personaKicker(year)),
+      h('div', { fontSize: 116, fontWeight: 600, color: theme.t1, letterSpacing: -4, lineHeight: 1.02, marginTop: 20 }, ctx.persona.name),
+      h('div', { fontSize: 38, color: theme.t2, lineHeight: 1.3, marginTop: 32 }, ctx.persona.line),
+      h('div', { display: 'flex', flexDirection: 'column', gap: 18, marginTop: 80 }, ...traits),
+      h('div', { flexGrow: 1 }),
+      h('div', { display: 'flex', justifyContent: 'center' }, footer({ ctx, size: 18 })),
+    ),
+  };
+}
+
 export const TEMPLATES = { post, story, wide };
+/** Extra Wrapped cards that need a claude.ai export. */
+export const WRAPPED = { topics, persona };

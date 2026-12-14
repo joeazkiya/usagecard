@@ -1,7 +1,7 @@
 {
   "name": "usagecard",
   "version": "0.1.0",
-  "description": "Turn your local Claude Code usage into shareable PNG cards. Runs offline on your machine.",
+  "description": "Turn your Claude usage into shareable PNG cards, plus a Wrapped-style year in review from your claude.ai export. Runs on your machine.",
   "author": "Jauharul Azkiya",
   "license": "MIT",
   "repository": {

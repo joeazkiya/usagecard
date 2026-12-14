@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalize, computeStats } from '../src/data.js';
 import { compact, money, pct } from '../src/ui.js';
-import { TEMPLATES } from '../src/templates.js';
+import { TEMPLATES, WRAPPED } from '../src/templates.js';
 import { THEMES } from '../src/ui.js';
 import { toPng } from '../src/render.js';
 
@@ -64,4 +64,61 @@ test('every template renders a PNG with a tiny dataset', async () => {
     const png = await toPng(tpl({ stats, name: 'Test User', theme: THEMES.ember, lang: 'id', year: 2026, today: '2026-06-01' }));
     assert.equal(png.subarray(1, 4).toString(), 'PNG', name);
   }
+});
+
+// --- claude.ai data export -------------------------------------------------
+import { summarizeExport, loadExport } from '../src/export.js';
+import { mkdtemp, writeFile as wf } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join as pjoin } from 'node:path';
+
+const msg = (sender, at) => ({ sender, text: 'x', created_at: at });
+const fakeExport = [
+  { uuid: 'a', chat_messages: [msg('human', '2026-03-02T12:00:00Z'), msg('assistant', '2026-03-02T12:00:05Z'), msg('human', '2026-03-02T12:10:00Z')] },
+  { uuid: 'b', chat_messages: [msg('human', '2026-03-03T12:00:00Z'), msg('human', 'not a date')] },
+  { uuid: 'c', chat_messages: [msg('assistant', '2026-03-04T12:00:00Z')] },
+];
+
+test('export: counts only your messages, per local day, and conversations you wrote in', () => {
+  const { days, conversations, hours } = summarizeExport(fakeExport);
+  assert.deepEqual(days.map((d) => [d.date, d.cost]), [['2026-03-02', 2], ['2026-03-03', 1]]);
+  assert.equal(conversations, 2);
+  assert.equal(hours.reduce((a, b) => a + b, 0), 3);
+});
+
+test('export: loads conversations.json from a folder and rejects a missing path', async () => {
+  const dir = await mkdtemp(pjoin(tmpdir(), 'usagecard-'));
+  await wf(pjoin(dir, 'conversations.json'), JSON.stringify(fakeExport));
+  assert.equal((await loadExport(dir)).length, 3);
+  await assert.rejects(loadExport(pjoin(dir, 'nope.zip')), /can't find/);
+});
+
+test('every template renders in chat mode', async () => {
+  const { days, conversations, hours } = summarizeExport(fakeExport);
+  const ctx = { stats: computeStats(days, '2026-03-05'), name: 'Test', theme: THEMES.ocean, lang: 'en', year: 2026, today: '2026-03-05', mode: 'chat', conversations, hours, topics: { list: [{ name: 'Coding & debugging', messages: 3, share: 1 }] }, persona: { name: 'The Daily Regular', line: 'x' }, busiestWeekday: 'Mondays' };
+  for (const t of [...Object.values(TEMPLATES), ...Object.values(WRAPPED)]) {
+    const png = await toPng(t(ctx), 0.25);
+    assert.equal(png.subarray(1, 4).toString(), 'PNG');
+  }
+});
+
+// --- Wrapped insights -------------------------------------------------------
+import { classify, topTopics, personality } from '../src/wrapped.js';
+
+test('topics: universal categories, word-start matching, no match is null', () => {
+  assert.equal(classify('Fix Supabase RLS error').en, 'Coding & debugging');
+  assert.equal(classify('Resep rendang').en, 'Health & everyday life');
+  assert.equal(classify('Building a house'), null); // "ui" must not match inside "building"
+  const { list } = topTopics([{ cat: classify('Instagram carousel'), messages: 5 }, { cat: null, messages: 5 }], 'en');
+  assert.deepEqual(list.map((t) => [t.name, t.share]), [['Content & social media', 0.5]]);
+});
+
+test('personality: long streaks win, then time-of-day and weekday rhythm', () => {
+  const base = { firstDate: '2026-01-01', lastDate: '2026-03-01', activeDays: 20, longestStreak: 5 };
+  const flat = Array(24).fill(1);
+  const week = [1, 1, 1, 1, 1, 1, 1];
+  assert.equal(personality({ stats: { ...base, longestStreak: 90 }, hours: flat, weekdays: week, messagesPerConversation: 3 }, 'en').name, 'The Unstoppable');
+  const night = flat.map((v, i) => (i >= 22 || i < 2 ? 20 : v));
+  assert.equal(personality({ stats: base, hours: night, weekdays: week, messagesPerConversation: 3 }, 'en').name, 'The Night Owl');
+  assert.equal(personality({ stats: base, hours: flat, weekdays: [1, 1, 1, 1, 0, 9, 1], messagesPerConversation: 3 }, 'en').name, 'The Friday Sprinter');
 });

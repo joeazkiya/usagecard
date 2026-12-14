@@ -27,6 +27,20 @@ export const STRINGS = {
     months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
     weekdays: ['Mon', '', 'Wed', '', 'Fri', '', 'Sun'],
     year: (y) => `${y} in review`,
+    subtitleChat: (since) => `Claude chats · since ${since}`,
+    messages: 'Messages you sent',
+    conversations: 'Conversations',
+    busiest: (d) => `Busiest day · ${d}`,
+    hoursTitle: (hr) => `When you chat · busiest at ${hr}`,
+    showedUp: 'Days you showed up',
+    topicsTitle: 'Your top topics',
+    topicsSub: (y) => `What you and Claude worked on in ${y}`,
+    msgs: (n) => `${n} messages`,
+    topicsNote: 'Grouped on your device from conversation titles.',
+    personaKicker: (y) => `Your ${y} Claude personality`,
+    busiestWeekday: 'Your busiest day',
+    peakHour: 'Your peak hour',
+    topTopic: 'Your top topic',
   },
   id: {
     subtitle: (since) => `Penggunaan AI coding · sejak ${since}`,
@@ -48,6 +62,20 @@ export const STRINGS = {
     months: ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'],
     weekdays: ['Sen', '', 'Rab', '', 'Jum', '', 'Min'],
     year: (y) => `Rekap ${y}`,
+    subtitleChat: (since) => `Chat dengan Claude · sejak ${since}`,
+    messages: 'Pesan yang kamu kirim',
+    conversations: 'Percakapan',
+    busiest: (d) => `Hari tersibuk · ${d}`,
+    hoursTitle: (hr) => `Jam ngobrol · paling sibuk ${hr}`,
+    showedUp: 'Hari kamu muncul',
+    topicsTitle: 'Topik teratas kamu',
+    topicsSub: (y) => `Yang kamu kerjakan bareng Claude di ${y}`,
+    msgs: (n) => `${n} pesan`,
+    topicsNote: 'Dikelompokkan di perangkatmu dari judul percakapan.',
+    personaKicker: (y) => `Kepribadian Claude kamu di ${y}`,
+    busiestWeekday: 'Hari tersibukmu',
+    peakHour: 'Jam paling sibuk',
+    topTopic: 'Topik teratasmu',
   },
 };
 
@@ -98,10 +126,15 @@ export function initials(name) {
 
 /** Cost thresholds (USD/day) for the 5 heatmap shades. */
 export const LEVELS = [20, 60, 120, 200];
-const level = (v) => LEVELS.findIndex((t) => v < t) === -1 ? 4 : LEVELS.findIndex((t) => v < t);
+/** Message-count thresholds (messages/day) for the export-based cards. */
+export const CHAT_LEVELS = [5, 15, 30, 60];
+const level = (v, levels) => {
+  const i = levels.findIndex((t) => v < t);
+  return i === -1 ? 4 : i;
+};
 
 /** Year heatmap: 53 week columns × 7 weekday rows, Monday first. */
-export function heatmap({ year, byDate, today, theme, lang, cell, gap, labelSize }) {
+export function heatmap({ year, byDate, today, theme, lang, cell, gap, labelSize, levels = LEVELS }) {
   const S = STRINGS[lang];
   const jan1 = new Date(Date.UTC(year, 0, 1));
   const offset = (jan1.getUTCDay() + 6) % 7;
@@ -122,7 +155,7 @@ export function heatmap({ year, byDate, today, theme, lang, cell, gap, labelSize
         width: cell,
         height: cell,
         borderRadius: Math.max(2, Math.round(cell / 5)),
-        backgroundColor: !inYear ? 'transparent' : v ? theme.ramp[level(v)] : theme.empty,
+        backgroundColor: !inYear ? 'transparent' : v ? theme.ramp[level(v, levels)] : theme.empty,
         opacity: inYear && iso > today ? 0.4 : 1,
       }),
     );
@@ -185,6 +218,31 @@ export function composition({ totals, theme, lang, height, fontSize }) {
     ),
   );
   return h('div', { display: 'flex', flexDirection: 'column' }, h('div', { fontSize, color: theme.t2, marginBottom: fontSize * 0.7 }, S.processed(compact(T))), bar, keys);
+}
+
+/** 24 bars, one per hour of the day, busiest hour highlighted. */
+export function hoursChart({ hours, theme, lang, height, fontSize }) {
+  const S = STRINGS[lang];
+  const max = Math.max(1, ...hours);
+  const top = hours.indexOf(max);
+  const hr = (i) => `${String(i).padStart(2, '0')}:00`;
+  return h(
+    'div',
+    { display: 'flex', flexDirection: 'column' },
+    h('div', { fontSize, color: theme.t2, marginBottom: fontSize * 0.9 }, S.hoursTitle(hr(top))),
+    h(
+      'div',
+      { display: 'flex', alignItems: 'flex-end', gap: 4, height },
+      ...hours.map((v, i) =>
+        h('div', { flex: 1, height: Math.max(3, (v / max) * height), borderRadius: 3, backgroundColor: !v ? theme.empty : i === top ? theme.ramp[4] : theme.ramp[2] }),
+      ),
+    ),
+    h(
+      'div',
+      { display: 'flex', justifyContent: 'space-between', marginTop: fontSize * 0.5, fontSize: fontSize * 0.85, color: theme.t3 },
+      ...['00', '06', '12', '18', '23'].map((t) => h('div', {}, t)),
+    ),
+  );
 }
 
 export function avatar({ name, theme, size }) {

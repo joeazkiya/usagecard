@@ -4,16 +4,23 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { runCcusage, readReport, normalize, computeStats, localToday } from './data.js';
-import { TEMPLATES } from './templates.js';
+import { TEMPLATES, WRAPPED } from './templates.js';
+import { topTopics, personality, busiestWeekday } from './wrapped.js';
+import { loadExport, summarizeExport, findExportZip, openUrl, EXPORT_GUIDE, PRIVACY_URL } from './export.js';
 import { THEMES, STRINGS } from './ui.js';
 import { toPng } from './render.js';
 
-const HELP = `usagecard — turn your local AI coding usage into shareable PNG cards
+const HELP = `usagecard — turn your AI usage into shareable PNG cards
 
-Usage: npx usagecard [options]
+Usage
+  npx usagecard [options]           Cards from local Claude Code / Codex logs
+  npx usagecard export [options]    Cards from your claude.ai data export
+                                    (finds the zip in ~/Downloads, or walks
+                                    you through exporting it first)
 
 Options
   -t, --template <name>   post | story | wide | all        (default: all)
+                          export also has: topics | persona
   -n, --name <text>       Name shown on the card           (default: your OS username)
       --theme <name>      ${Object.keys(THEMES).join(' | ')}                  (default: ocean)
       --lang <code>       ${Object.keys(STRINGS).join(' | ')}                              (default: en)
@@ -22,6 +29,7 @@ Options
       --source <name>     claude | codex | all             (default: claude)
       --offline           Use cached model prices, no network at all
       --input <file>      Read a saved \`ccusage daily --json\` report instead
+      --export <path>     Read a claude.ai export (.zip, folder or conversations.json)
   -o, --out <dir>         Output folder                     (default: current folder)
       --scale <n>         Pixel scale, 1 = Instagram size   (default: 1)
   -h, --help              Show this help
@@ -29,7 +37,8 @@ Options
 Everything runs on your machine. Your logs are never uploaded.`;
 
 async function main() {
-  const { values: o } = parseArgs({
+  const { values: o, positionals } = parseArgs({
+    allowPositionals: true,
     options: {
       template: { type: 'string', short: 't', default: 'all' },
       name: { type: 'string', short: 'n' },
@@ -40,6 +49,7 @@ async function main() {
       source: { type: 'string', default: 'claude' },
       offline: { type: 'boolean', default: false },
       input: { type: 'string' },
+      export: { type: 'string' },
       out: { type: 'string', short: 'o', default: '.' },
       scale: { type: 'string', default: '1' },
       help: { type: 'boolean', short: 'h', default: false },
@@ -51,8 +61,6 @@ async function main() {
     console.error(`usagecard: ${msg}`);
     process.exit(1);
   };
-  const names = o.template === 'all' ? Object.keys(TEMPLATES) : [o.template];
-  if (names.some((n) => !TEMPLATES[n])) fail(`unknown template "${o.template}". Use ${Object.keys(TEMPLATES).join(', ')} or all.`);
   if (!THEMES[o.theme]) fail(`unknown theme "${o.theme}". Use ${Object.keys(THEMES).join(', ')}.`);
   if (!STRINGS[o.lang]) fail(`unknown language "${o.lang}". Use ${Object.keys(STRINGS).join(', ')}.`);
   if (o.since && !/^\d{4}-\d{2}-\d{2}$/.test(o.since)) fail('--since must look like 2026-03-01');
@@ -64,23 +72,67 @@ async function main() {
   const year = o.year ? Number(o.year) : Number(today.slice(0, 4));
   if (!Number.isInteger(year) || year < 2020 || year > 2100) fail('--year must be a 4-digit year');
 
-  process.stderr.write(o.input ? `Reading ${o.input}…\n` : 'Reading local usage logs with ccusage…\n');
-  const report = o.input ? await readReport(o.input) : await runCcusage({ source: o.source, since: o.since, offline: o.offline });
-  let days = normalize(report);
+  if (positionals.length && !(positionals[0] === 'export' && positionals.length <= 2)) fail(`unknown command "${positionals.join(' ')}". Try --help.`);
+  const exportMode = positionals[0] === 'export' || o.export !== undefined;
+  const available = exportMode ? { ...TEMPLATES, ...WRAPPED } : TEMPLATES;
+  const names = o.template === 'all' ? Object.keys(available) : [o.template];
+  if (names.some((n) => !available[n])) {
+    fail(
+      WRAPPED[o.template]
+        ? `the ${o.template} card needs your claude.ai export: npx usagecard export -t ${o.template}`
+        : `unknown template "${o.template}". Use ${Object.keys(available).join(', ')} or all.`,
+    );
+  }
+
+  let days;
+  let extra = { mode: 'cost' };
+  if (exportMode) {
+    let path = o.export ?? positionals[1];
+    if (!path) {
+      process.stderr.write('Looking for a Claude data export in ~/Downloads…\n');
+      path = await findExportZip();
+    }
+    if (!path) {
+      console.log(EXPORT_GUIDE);
+      await openUrl(PRIVACY_URL);
+      return;
+    }
+    process.stderr.write(`Reading ${path}…\n`);
+    const summary = summarizeExport(await loadExport(path));
+    days = summary.days;
+    extra = { mode: 'chat', summary };
+  } else {
+    process.stderr.write(o.input ? `Reading ${o.input}…\n` : 'Reading local usage logs with ccusage…\n');
+    const report = o.input ? await readReport(o.input) : await runCcusage({ source: o.source, since: o.since, offline: o.offline });
+    days = normalize(report);
+  }
   if (o.since) days = days.filter((d) => d.date >= o.since);
   const stats = computeStats(days, today);
   if (stats.activeDays === 0) {
     fail(
-      'no usage found. If you use Claude Code, note it deletes logs older than 30 days by default; ' +
-        'set "cleanupPeriodDays" higher in ~/.claude/settings.json to keep more history.',
+      exportMode
+        ? 'no messages found in that export. Make sure it is the zip Claude emailed you (it contains conversations.json).'
+        : 'no usage found. If you use Claude Code, note it deletes logs older than 30 days by default; ' +
+            'set "cleanupPeriodDays" higher in ~/.claude/settings.json to keep more history. ' +
+            'Or try `npx usagecard export` to use your claude.ai data export.',
     );
   }
 
-  const ctx = { stats, name: o.name || userInfo().username, theme: THEMES[o.theme], lang: o.lang, year, today };
+  const ctx = { stats, name: o.name || userInfo().username, theme: THEMES[o.theme], lang: o.lang, year, today, mode: extra.mode };
+  if (extra.summary) {
+    const x = extra.summary;
+    Object.assign(ctx, {
+      conversations: x.conversations,
+      hours: x.hours,
+      topics: topTopics(x.topics, o.lang),
+      persona: personality({ stats, hours: x.hours, weekdays: x.weekdays, messagesPerConversation: x.messagesPerConversation }, o.lang),
+      busiestWeekday: busiestWeekday(x.weekdays, o.lang),
+    });
+  }
   const outDir = resolve(o.out);
   await mkdir(outDir, { recursive: true });
   for (const n of names) {
-    const png = await toPng(TEMPLATES[n](ctx), scale);
+    const png = await toPng(available[n](ctx), scale);
     const file = join(outDir, `usagecard-${n}.png`);
     await writeFile(file, png);
     console.log(file);
